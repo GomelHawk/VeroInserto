@@ -19,6 +19,12 @@ folders, walk it with the arrow keys or type a few letters to filter, press Ente
 file or a folder, and `@its/path` lands in your prompt right where you were typing. The
 pane closes and you go on writing.
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/GomelHawk/VeroInserto/main/assets/promo.png"
+       alt="VeroInserto at work in Claude Code"
+       width="840">
+</p>
+
 ## What you get
 
 - **`@@` opens the tree**, wherever you are in the prompt, and the keys go to it. Your
