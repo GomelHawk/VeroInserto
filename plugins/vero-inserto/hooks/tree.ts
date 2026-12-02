@@ -3,6 +3,7 @@
 // function of its arguments, table-tested in tests/tree.test.ts.
 
 import type { Entry, Folders } from '../types'
+import type { CommandInfo } from 'claude-code'
 
 // What `$.fs.list` answers, as much of it as the tree reads.
 export type Listed = { name: string; kind: 'file' | 'dir' | 'other' }
@@ -63,6 +64,16 @@ export function listed(entries: readonly Listed[], ignored: ReadonlySet<string>)
   return [...dirs, ...files]
 }
 
+// What no one sees in a name, or what breaks its line: every control character (a tab
+// and a newline too: no file name holds one), every format character - bidi controls and
+// marks, zero-width characters, tag characters, the soft hyphen among them - and line and
+// paragraph separators. A name holding one is drawn with each as `<U+XXXX>` and is never
+// pasted or opened in the editor.
+const HIDDEN = /[\p{Cc}\p{Cf}\u2028\u2029]/u
+const HIDDEN_ALL = new RegExp(HIDDEN.source, 'gu')
+export const hasHidden = (text: string) => HIDDEN.test(text)
+export const shown = (text: string) => text.replace(HIDDEN_ALL, ch => `<U+${(ch.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')}>`)
+
 // A path under a folder; the root is ''.
 export const join = (dir: string, name: string) => (dir === '' ? name : `${dir}/${name}`)
 
@@ -81,13 +92,13 @@ export function treeRows(folders: Folders, expanded: readonly string[], max: num
       const path = join(dir, entry.name)
       if (entry.kind === 'file') {
         // two cells in, level with a folder's name after its marker
-        push({ kind: 'file', path, label: entry.name, depth, indent: depth * 2 + 2 })
+        push({ kind: 'file', path, label: shown(entry.name), depth, indent: depth * 2 + 2 })
         continue
       }
       const isExpanded = open.has(path)
-      push({ kind: 'dir', path, label: `${isExpanded ? '▾' : '▸'} ${entry.name}/`, depth, indent: depth * 2, isExpanded })
+      push({ kind: 'dir', path, label: `${isExpanded ? '▾' : '▸'} ${shown(entry.name)}/`, depth, indent: depth * 2, isExpanded })
       if (isExpanded) {
-        push({ kind: 'paste', path, label: `@ ${entry.name}/`, depth: depth + 1, indent: depth * 2 + 2 })
+        push({ kind: 'paste', path, label: `@ ${shown(entry.name)}/`, depth: depth + 1, indent: depth * 2 + 2 })
         walk(path, depth + 1)
       }
     }
@@ -105,7 +116,7 @@ export function filterRows(folders: Folders, filter: string, max: number): { row
   for (const dir of Object.keys(folders)) {
     for (const entry of folders[dir] ?? []) {
       const path = join(dir, entry.name)
-      const label = entry.kind === 'dir' ? `${path}/` : path
+      const label = entry.kind === 'dir' ? `${shown(path)}/` : shown(path)
       const lower = label.toLowerCase()
       if (!words.every(word => lower.includes(word))) continue
       all.push(entry.kind === 'dir' ? { kind: 'paste', path, label, depth: 0, indent: 0 } : { kind: 'file', path, label, depth: 0, indent: 0 })
@@ -116,8 +127,19 @@ export function filterRows(folders: Folders, filter: string, max: number): { row
 }
 
 // What a pick puts into the prompt box: the mention Claude Code reads, a folder with its
-// slash, and a space to go on typing after it.
-export const mention = (path: string, isDir: boolean) => `@${path}${isDir ? '/' : ''} `
+// slash, in quotes when it holds whitespace, and a space to go on typing after it.
+export function mention(path: string, isDir: boolean): string {
+  const target = `${path}${isDir ? '/' : ''}`
+  return /\s/.test(target) ? `@"${target}" ` : `@${target} `
+}
+
+// Why a path is not pasted: a hidden character in it, or a double quote beside whitespace,
+// which no mention can hold. Undefined: it is pasted.
+export function unpastable(path: string): 'hidden' | 'quote' | undefined {
+  if (hasHidden(path)) return 'hidden'
+  if (/\s/.test(path) && path.includes('"')) return 'quote'
+  return undefined
+}
 
 // The draft around a pick: what stood before the @@ and what after it.
 export type Draft = { before: string; after: string }
@@ -144,4 +166,11 @@ export function draftLine(draft: Draft, width: number): string {
   const before = draft.before.length > half ? `…${draft.before.slice(-(half - 1))}` : draft.before
   const after = draft.after.length > room - before.length ? `${draft.after.slice(0, room - before.length - 1)}…` : draft.after
   return `${before}▮${after}`
+}
+
+// Whether the command `name` is a plugin's own: registered by the plugin of that very
+// name, as `$.command.list()` reports it, and no other command of that name is listed.
+export const isPluginsOwn = (name: string, commands: readonly CommandInfo[]): boolean => {
+  const named = commands.filter(c => c.name === name)
+  return named.length > 0 && named.every(c => c.source === 'plugin' && c.plugin === name)
 }

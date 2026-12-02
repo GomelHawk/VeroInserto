@@ -47,9 +47,9 @@ else
 fi
 
 echo
-echo "The plugin is a mod: one hooks module that draws [ Copy ] and [ Run ] after every"
-echo "! command in Claude's replies. Run goes through Claude Code's Bash tool, under your"
-echo "permission rules, and only after you confirm."
+echo "The plugin is a mod: @@ in the prompt opens a pane with your project tree, and a"
+echo "pick puts @path into the prompt. It reads the tree only: it writes no files, and"
+echo "the one command it runs is /vero-scritto, when you press [ edit ] beside a file."
 echo
 if [ "$SCOPE" = "user" ]; then
   claude plugin install "$PLUGIN@$MARKETPLACE"

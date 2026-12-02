@@ -72,6 +72,15 @@ for f in install.sh uninstall.sh; do
   fi
 done
 
+# The scripts' messages describe this plugin, not the template's sibling it was made from.
+for f in install.sh uninstall.sh; do
+  if grep -nE '\[ Run \]|Bash tool' "$ROOT/$f"; then
+    no "the messages describe this plugin: $f" "the lines above describe another plugin"
+  else
+    ok "the messages describe this plugin: $f"
+  fi
+done
+
 # hooks.json must not be declared in plugin.json as well, or the plugin loads twice.
 # Check the parsed key, not the raw text.
 if python3 -c 'import json,sys; sys.exit(1 if "hooks" in json.load(open(sys.argv[1])) else 0)' \

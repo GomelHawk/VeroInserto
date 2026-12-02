@@ -36,7 +36,7 @@ echo "Uninstalling the plugin at $SCOPE scope (this removes its hooks module and
   || echo "  (not removed: see the message above)"
 
 echo
-echo "Done. VeroInserto wrote no files in your projects; every command it ran went through"
-echo "Claude Code's Bash tool, and is in the transcript. The VeroPlugins marketplace is"
-echo "still registered, for the other Vero plugins; remove it yourself if you want to:"
+echo "Done. VeroInserto only read your project tree: it wrote no files and ran no"
+echo "command but /vero-scritto, when you pressed [ edit ]. The VeroPlugins marketplace"
+echo "is still registered, for the other Vero plugins; remove it yourself if you want to:"
 echo "  claude plugin marketplace remove $MARKETPLACE"

@@ -16,6 +16,12 @@ type World = {
   draft?: string
   // a prompt box that refuses fills (a dialog is open)
   cannotFill?: boolean
+  // the folders that exist on disk (an old copy's install folder); 'fails' rejects every check
+  folders?: string[] | 'fails'
+  // a state that refuses every write
+  isStateDenied?: boolean
+  // a state that refuses every read
+  isStateUnreadable?: boolean
 }
 
 function fakeWorld(on: On, world: World = {}) {
@@ -25,10 +31,16 @@ function fakeWorld(on: On, world: World = {}) {
     filled: [] as { text: string; mode: string }[],
   }
   mock.store(on, {})
+  on('state.set', ($, e, next) => (world.isStateDenied ? { deny: 'no state' } : next(e)))
+  on('state.get', ($, e, next) => (world.isStateUnreadable ? { deny: 'no state' } : next(e)))
   // read on every call, so a test can move the copy between two turns
   on('env.get', ($, e) => ({ value: world.env?.[e.name] }))
   const clock = mock.clock(on)
   on('settings.read', ($, e) => ({ value: (e.source && world.settings?.[e.source as 'user']) ?? {} }))
+  on('fs.exists', ($, e) => {
+    if (world.folders === 'fails') throw new Error('refused')
+    return { value: world.folders?.includes(e.path) ?? false }
+  })
   on('prompt.read', () => ({ value: { text: world.draft ?? '', cursor: 0 } }))
   on('prompt.fill', ($, e) => {
     if (world.cannotFill) return { isFilled: false, text: world.draft ?? '' }
@@ -59,7 +71,7 @@ type Surface = 'terminal' | 'desktop'
 
 const start = ($: T, surface: Surface) => $.session.start({ cwd: '/repo', surface, isInteractive: true })
 
-const BAND = { hasSurvey: false, isWorking: false, maxRows: 3, bodyColumns: 80, scroll: { offset: 0, bodyRows: 3 }, view: {} } as const
+const BAND = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 3, bodyColumns: 80, scroll: { offset: 0, bodyRows: 3 }, view: {} } as const
 const mountBand = ($: T, surface: Surface) => $.ui.mount({ plugin: 'vero-inserto', surface, component: 'AbovePrompt', props: BAND })
 
 const run = async ($: T) => {
@@ -67,13 +79,16 @@ const run = async ($: T) => {
   return (out as { text?: string }).text ?? ''
 }
 
-const FOREIGN = '/h/.claude/plugins/cache/some-marketplace/vero-inserto/0.1.0'
+const FOREIGN = '/h/.claude/plugins/cache/vero-old/vero-inserto/0.1.0'
+const OTHER = '/h/.claude/plugins/cache/some-marketplace/vero-inserto/0.1.0'
+// the install folders of old copies, beside this copy's own
+const OLD_FOLDERS = ['/h/.claude/plugins/cache/vero-old/vero-inserto', '/h/.claude/plugins/cache/old-place/vero-inserto']
 const HOME = '/h/.claude/plugins/cache/vero-plugins/vero-inserto/0.1.0'
 const MOVE = [
   '/plugin marketplace add GomelHawk/VeroPlugins',
   '/plugin install vero-inserto@vero-plugins',
-  '/plugin uninstall vero-inserto@some-marketplace',
-  '/plugin marketplace remove some-marketplace',
+  '/plugin uninstall vero-inserto@vero-old',
+  '/plugin marketplace remove vero-old',
 ]
 
 for (const surface of ['terminal', 'desktop'] as const) {
@@ -103,7 +118,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       const seen = fakeWorld(on, { env: { VERO_TEST_ROOT: FOREIGN } })
       await start($, surface)
       expect(seen.toasts).toEqual([
-        'VeroInserto is paused: installed from some-marketplace. See the band above the prompt to move it to VeroPlugins.',
+        'VeroInserto is paused: installed from vero-old. See the band above the prompt to move it to VeroPlugins.',
       ])
       expect(seen.commands).toEqual(['vero-inserto'])
     })
@@ -112,7 +127,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       fakeWorld(on, { env: { VERO_TEST_ROOT: FOREIGN } })
       await start($, surface)
       const text = await run($)
-      expect(text).toContain('**VeroInserto is paused.** It was installed from `some-marketplace`')
+      expect(text).toContain('**VeroInserto is paused.** It was installed from `vero-old`')
       for (const step of MOVE) expect(text).toContain(`    ${step}`)
       expect(text).not.toContain('From tree to prompt.')
     })
@@ -124,7 +139,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
       expect(
         await band.find({
           type: 'Text',
-          text: '⛔ VeroInserto is paused - it was installed from some-marketplace. Vero plugins install only from VeroPlugins.',
+          text: '⛔ VeroInserto is paused - it was installed from vero-old. Vero plugins install only from VeroPlugins.',
         }),
       ).toBeDefined()
       expect((await band.find({ key: 'vero-inserto-move:1' }))?.text).toBe('1 ↓ Add VeroPlugins')
@@ -147,6 +162,17 @@ for (const surface of ['terminal', 'desktop'] as const) {
       await band.press({ key: 'vero-inserto-move:4' })
       expect(seen.filled).toEqual(MOVE.map(text => ({ text, mode: 'replace' })))
       expect(seen.toasts.length).toBe(1)
+    })
+
+    test('from a marketplace not named vero...: three buttons, the marketplace is left in place', async ($, on) => {
+      const seen = fakeWorld(on, { env: { VERO_TEST_ROOT: OTHER } })
+      await start($, surface)
+      const band = await mountBand($, surface)
+      expect((await band.findAll({ type: 'Button' })).length).toBe(3)
+      expect(await band.find({ key: 'vero-inserto-move:4' })).toBe(undefined)
+      await band.press({ key: 'vero-inserto-move:3' })
+      expect(seen.filled).toEqual([{ text: '/plugin uninstall vero-inserto@some-marketplace', mode: 'replace' }])
+      expect(await run($)).not.toContain('marketplace remove')
     })
 
     test('a draft in the prompt box: the question first; Replace fills, Cancel does not', async ($, on) => {
@@ -188,14 +214,36 @@ for (const surface of ['terminal', 'desktop'] as const) {
       expect(await run($)).toContain('**VeroInserto** - *From tree to prompt.*')
     })
 
-    test('a home copy beside an old copy: paused, with the two Remove buttons', async ($, on) => {
-      const settings = { project: { enabledPlugins: { 'vero-inserto@old-place': true } } }
-      const seen = fakeWorld(on, { env: { VERO_TEST_ROOT: HOME }, settings })
+    test('a /clear: no session.start follows, and the copy stays as it was', async ($, on) => {
+      fakeWorld(on, { env: { VERO_TEST_ROOT: FOREIGN } })
       await start($, surface)
-      expect(seen.toasts).toEqual(['VeroInserto is paused: an old copy from old-place is still installed. See the band above the prompt.'])
+      await $.session.end({ reason: 'clear', sessionId: 'S1', resume: { id: 'S1' } })
+      // the conversation goes on with no session.start: still paused, the command answers
+      const band = await mountBand($, surface)
+      expect((await band.findAll({ type: 'Button' })).length).toBe(4)
+      expect(await run($)).toContain('**VeroInserto is paused.**')
+      await $.turn.start({ text: 'next', turnId: 'T2' })
+      expect((await band.findAll({ type: 'Button' })).length).toBe(4)
+    })
+
+    test('a /clear on a working copy: it keeps working with no session.start', async ($, on) => {
+      fakeWorld(on, { env: { VERO_TEST_ROOT: HOME } })
+      await start($, surface)
+      await $.session.end({ reason: 'clear', sessionId: 'S1', resume: { id: 'S1' } })
+      await $.turn.start({ text: 'next', turnId: 'T2' })
+      const band = await mountBand($, surface)
+      expect(await band.find({ type: 'Button' })).toBe(undefined)
+      expect(await run($)).toContain('**VeroInserto** - *')
+    })
+
+    test('a home copy beside an old copy: paused, with the two Remove buttons', async ($, on) => {
+      const settings = { project: { enabledPlugins: { 'vero-inserto@vero-old': true } } }
+      const seen = fakeWorld(on, { env: { VERO_TEST_ROOT: HOME }, settings, folders: OLD_FOLDERS })
+      await start($, surface)
+      expect(seen.toasts).toEqual(['VeroInserto is paused: an old copy from vero-old is still installed. See the band above the prompt.'])
       const band = await mountBand($, surface)
       expect(
-        await band.find({ type: 'Text', text: '⛔ VeroInserto is paused - an old copy from old-place is still installed. Remove it, then restart.' }),
+        await band.find({ type: 'Text', text: '⛔ VeroInserto is paused - an old copy from vero-old is still installed. Remove it, then restart.' }),
       ).toBeDefined()
       expect((await band.findAll({ type: 'Button' })).length).toBe(2)
       expect((await band.find({ key: 'vero-inserto-move:remove-1' }))?.text).toBe('1 ↓ Remove the old copy')
@@ -203,10 +251,10 @@ for (const surface of ['terminal', 'desktop'] as const) {
       await band.press({ key: 'vero-inserto-move:remove-1' })
       await band.press({ key: 'vero-inserto-move:remove-2' })
       expect(seen.filled).toEqual([
-        { text: '/plugin uninstall vero-inserto@old-place --scope project', mode: 'replace' },
-        { text: '/plugin marketplace remove old-place', mode: 'replace' },
+        { text: '/plugin uninstall vero-inserto@vero-old --scope project', mode: 'replace' },
+        { text: '/plugin marketplace remove vero-old', mode: 'replace' },
       ])
-      expect(await run($)).toContain('    /plugin uninstall vero-inserto@old-place --scope project\n    /plugin marketplace remove old-place')
+      expect(await run($)).toContain('    /plugin uninstall vero-inserto@vero-old --scope project\n    /plugin marketplace remove vero-old')
 
       // the old copy removed: the next turn resumes normal work
       settings.project = { enabledPlugins: {} } as typeof settings.project
@@ -214,13 +262,94 @@ for (const surface of ['terminal', 'desktop'] as const) {
       expect(await band.find({ type: 'Button' })).toBe(undefined)
     })
 
+    test('an old copy from a marketplace not named vero...: one Remove button, the marketplace is left in place', async ($, on) => {
+      const settings = { user: { enabledPlugins: { 'vero-inserto@old-place': true } } }
+      const seen = fakeWorld(on, { env: { VERO_TEST_ROOT: HOME }, settings, folders: OLD_FOLDERS })
+      await start($, surface)
+      const band = await mountBand($, surface)
+      expect((await band.findAll({ type: 'Button' })).length).toBe(1)
+      expect(await band.find({ key: 'vero-inserto-move:remove-2' })).toBe(undefined)
+      await band.press({ key: 'vero-inserto-move:remove-1' })
+      expect(seen.filled).toEqual([{ text: '/plugin uninstall vero-inserto@old-place', mode: 'replace' }])
+      expect(await run($)).not.toContain('marketplace remove')
+    })
+
+    test('a settings key that names no marketplace counts for nothing: the copy works', async ($, on) => {
+      const settings = { project: { enabledPlugins: { 'vero-inserto@a b; c': true, 'vero-inserto@x\ny': true } } }
+      const seen = fakeWorld(on, { env: { VERO_TEST_ROOT: HOME }, settings })
+      await start($, surface)
+      expect(seen.toasts).toEqual([])
+      const band = await mountBand($, surface)
+      expect(await band.find({ type: 'Button' })).toBe(undefined)
+    })
+
+    test('a settings key naming a copy that is not installed: the copy works', async ($, on) => {
+      const settings = { project: { enabledPlugins: { 'vero-inserto@vero-old': true } } }
+      const seen = fakeWorld(on, { env: { VERO_TEST_ROOT: HOME }, settings, folders: [] })
+      await start($, surface)
+      expect(seen.toasts).toEqual([])
+      const band = await mountBand($, surface)
+      expect(await band.find({ type: 'Button' })).toBe(undefined)
+      expect(await run($)).toContain('**VeroInserto** - *From tree to prompt.*')
+    })
+
+    test('a folder check that fails: the copy works', async ($, on) => {
+      const settings = { project: { enabledPlugins: { 'vero-inserto@vero-old': true } } }
+      const seen = fakeWorld(on, { env: { VERO_TEST_ROOT: HOME }, settings, folders: 'fails' })
+      await start($, surface)
+      expect(seen.toasts).toEqual([])
+      const band = await mountBand($, surface)
+      expect(await band.find({ type: 'Button' })).toBe(undefined)
+    })
+
+    test('a refused state write at session start: the command is registered and the session starts', async ($, on) => {
+      const seen = fakeWorld(on, { env: { VERO_TEST_ROOT: HOME }, isStateDenied: true })
+      expect(await start($, surface)).toEqual({ cwd: '/repo' })
+      expect(seen.commands).toEqual(['vero-inserto'])
+    })
+
+    test('a refused state write at turn start: the turn starts', async ($, on) => {
+      const world = { env: { VERO_TEST_ROOT: FOREIGN }, isStateDenied: false }
+      fakeWorld(on, world)
+      await start($, surface)
+      world.isStateDenied = true
+      expect(await $.turn.start({ text: 'next', turnId: 'T2' })).toEqual({ turnId: 'T1' })
+    })
+
+    test('a refused state write at /clear: the session ends', async ($, on) => {
+      const world = { env: { VERO_TEST_ROOT: HOME }, isStateDenied: false }
+      fakeWorld(on, world)
+      await start($, surface)
+      world.isStateDenied = true
+      expect(await $.session.end({ reason: 'clear', sessionId: 'S1', resume: { id: 'S1' } })).toEqual({ sessionId: 'S1' })
+    })
+
+    test('a refused state write at a press: a toast', async ($, on) => {
+      const world = { env: { VERO_TEST_ROOT: FOREIGN }, draft: 'my half-typed prompt', isStateDenied: false }
+      const seen = fakeWorld(on, world)
+      await start($, surface)
+      const band = await mountBand($, surface)
+      await band.press({ key: 'vero-inserto-move:2' })
+      world.isStateDenied = true
+      await band.press({ key: 'vero-inserto-move:cancel' })
+      expect(seen.toasts.slice(1)).toEqual(['VeroInserto could not do that.'])
+    })
+
+    test('a command that fails answers in one line', async ($, on) => {
+      const world = { env: { VERO_TEST_ROOT: HOME }, isStateUnreadable: false }
+      fakeWorld(on, world)
+      await start($, surface)
+      world.isStateUnreadable = true
+      expect(await run($)).toBe('VeroInserto could not do that.')
+    })
+
     test('a working copy re-reads its source at most every 10 seconds', async ($, on) => {
       const settings: Partial<Record<'user', Record<string, unknown>>> = { user: { enabledPlugins: { 'vero-inserto@vero-plugins': true } } }
-      const seen = fakeWorld(on, { env: { VERO_TEST_ROOT: HOME }, settings })
+      const seen = fakeWorld(on, { env: { VERO_TEST_ROOT: HOME }, settings, folders: OLD_FOLDERS })
       await start($, surface)
       const band = await mountBand($, surface)
       // an old copy appears right away: not looked for yet, so the next turn still works
-      settings.user = { enabledPlugins: { 'vero-inserto@old-place': true, 'vero-inserto@vero-plugins': true } }
+      settings.user = { enabledPlugins: { 'vero-inserto@vero-old': true, 'vero-inserto@vero-plugins': true } }
       await seen.clock.advance(9_000)
       await $.turn.start({ text: 'next', turnId: 'T2' })
       expect(await band.find({ type: 'Button' })).toBe(undefined)

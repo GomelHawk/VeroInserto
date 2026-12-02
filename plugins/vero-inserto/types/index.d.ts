@@ -1,5 +1,6 @@
 // What the plugin draws from, for this session only. The three fields the source check
-// needs, then the tree; the engine checks every `$.state` write against this.
+// needs and whether VeroScritto is enabled, then the tree; the engine checks every
+// `$.state` write against this.
 export type View = {
   // where this copy was installed from: `home` is VeroPlugins, `dev` a --plugin-dir or
   // test copy, `foreign` any other marketplace - that copy is stopped
@@ -9,6 +10,8 @@ export type View = {
   legacy?: { marketplace: string; scope: 'user' | 'project' | 'local' }
   // the move command waiting for "Replace your draft?" to be answered
   confirmingFill?: string
+  // VeroScritto is enabled: a file row has its edit button
+  scritto: boolean
 }
 
 // One entry of a folder as the tree shows it: a file or a folder, nothing else.
@@ -41,6 +44,17 @@ export type Tree = {
   // the folder of the last pick (a picked folder itself): open, with the focus on its
   // row, the next time the pane opens
   lastDir?: string
+  // the window's first row, when the rows do not all fit
+  top?: number
+  // how many times the pane has opened this session: each open is a new drawing
+  opens: number
+  // the row under the cursor, by key (`<kind>:<path>`); absent, the last pick's folder or
+  // the first row. The hooks module moves it for the filter Input's keys, the drawing for
+  // its own
+  cursorKey?: string
+  // the edit button was pressed: the pane is closed and the draft kept while VeroScritto
+  // has the file; `/vero-inserto --back` from VeroScritto opens the pane again
+  isEditing?: boolean
 }
 
 declare module 'claude-code' {

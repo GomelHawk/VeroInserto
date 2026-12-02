@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { DEFAULT_IGNORE, DEFAULT_TRIGGER, chainOf, draftLine, filterRows, ignoredNames, join, listed, mention, parentOf, treeRows, trigger, triggerOf } from '../hooks/tree'
+import { DEFAULT_IGNORE, DEFAULT_TRIGGER, chainOf, draftLine, filterRows, hasHidden, ignoredNames, isPluginsOwn, join, listed, mention, parentOf, shown, treeRows, trigger, triggerOf, unpastable } from '../hooks/tree'
 import type { Listed } from '../hooks/tree'
 import type { Folders } from '../types'
 
@@ -191,5 +191,60 @@ describe('mention', () => {
   test('a file, a folder with its slash, a space after each', () => {
     expect(mention('src/app.ts', false)).toBe('@src/app.ts ')
     expect(mention('src/lib', true)).toBe('@src/lib/ ')
+  })
+
+  test('a path with whitespace goes in quotes', () => {
+    expect(mention('my notes/a b.md', false)).toBe('@"my notes/a b.md" ')
+    expect(mention('my notes', true)).toBe('@"my notes/" ')
+  })
+
+  test('a name with a hidden character, or a quote beside whitespace, is not pasted; a quote alone is', () => {
+    for (const path of ['a\nb.md', 'x\u202Etxt.md', 'zero\u200Bwidth', 'bom\uFEFF', 'esc\u001b[31m', 'c1\u0085', 'iso\u2066x\u2069', 'line\u2028sep']) {
+      expect(hasHidden(path)).toBe(true)
+      expect(unpastable(path)).toBe('hidden')
+    }
+    expect(unpastable('say "hi" now.md')).toBe('quote')
+    expect(unpastable('say"hi".md')).toBe(undefined)
+    expect(unpastable('my notes.md')).toBe(undefined)
+    expect(unpastable('café.md')).toBe(undefined)
+  })
+
+  test('every control and format character, and the line and paragraph separators, count as hidden', () => {
+    const table = ['tag\u{E0041}\u{E007F}.md', 'soft\u00ADhyphen', 'mongolian\u180E', 'annot\uFFF9x\uFFFB', 'tab\tname', 'para\u2029sep', 'alef\u061C', 'lrm\u200E', 'del\u007F']
+    for (const path of table) {
+      expect(hasHidden(path)).toBe(true)
+      expect(unpastable(path)).toBe('hidden')
+    }
+    for (const path of ['caf\u00E9.md', 'nbsp\u00A0x', 'emoji \u{1F600}.md', '\u4E2D\u6587.md']) expect(hasHidden(path)).toBe(false)
+  })
+
+  test('a hidden character above the BMP is drawn as one <U+XXXXX>', () => {
+    expect(shown('a\u{E0041}\u{E0042}b')).toBe('a<U+E0041><U+E0042>b')
+    expect(shown('x\u00ADy\u180Ez\uFFF9')).toBe('x<U+00AD>y<U+180E>z<U+FFF9>')
+    expect(shown('emoji \u{1F600}')).toBe('emoji \u{1F600}')
+  })
+
+  test('hidden characters are drawn as <U+XXXX>, in the tree and in a filter', () => {
+    expect(shown('a\u202Eb\nc')).toBe('a<U+202E>b<U+000A>c')
+    const folders = { '': [{ name: 'd\u200B', kind: 'dir' as const }, { name: 'x\u202Etxt.md', kind: 'file' as const }] }
+    expect(treeRows(folders, ['d\u200B'], 10).rows.map(row => row.label)).toEqual(['▾ d<U+200B>/', '@ d<U+200B>/', 'x<U+202E>txt.md'])
+    expect(filterRows(folders, 'txt', 10).rows.map(row => [row.label, row.path])).toEqual([['x<U+202E>txt.md', 'x\u202Etxt.md']])
+  })
+})
+
+describe('isPluginsOwn', () => {
+  test('a command counts only when the plugin of the same name registered it', () => {
+    expect(isPluginsOwn('vero-scritto', [{ name: 'vero-scritto', description: '', source: 'plugin', plugin: 'vero-scritto' }])).toBe(true)
+    expect(isPluginsOwn('vero-scritto', [])).toBe(false)
+    expect(isPluginsOwn('vero-scritto', [{ name: 'vero-scritto', description: '', source: 'plugin', plugin: 'other' }])).toBe(false)
+    expect(isPluginsOwn('vero-scritto', [{ name: 'vero-scritto', description: '', source: 'plugin' }])).toBe(false)
+    expect(isPluginsOwn('vero-scritto', [{ name: 'vero-scritto', description: '', source: 'user' }])).toBe(false)
+    expect(isPluginsOwn('vero-scritto', [{ name: 'vero-scritto', description: '', source: 'mcp', plugin: 'vero-scritto' }])).toBe(false)
+    expect(isPluginsOwn('vero-scritto', [{ name: 'vero-scritt', description: '', source: 'plugin', plugin: 'vero-scritto' }])).toBe(false)
+    const own = { name: 'vero-scritto', description: '', source: 'plugin', plugin: 'vero-scritto' } as const
+    for (const source of ['user', 'builtin', 'mcp'] as const) {
+      expect(isPluginsOwn('vero-scritto', [own, { name: 'vero-scritto', description: '', source }])).toBe(false)
+      expect(isPluginsOwn('vero-scritto', [{ name: 'vero-scritto', description: '', source, plugin: 'vero-scritto' }, own])).toBe(false)
+    }
   })
 })
