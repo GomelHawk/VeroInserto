@@ -273,6 +273,17 @@ for (const surface of ['terminal', 'desktop'] as const) {
       expect(await head(pane)).toBe('draft: ▮')
     })
 
+    test('a session whose state starts empty (a real /clear or /resume): @@ asks the engine for the project folder', async ($, on) => {
+      const seen = fakeWorld(on)
+      on('session.cwd', () => ({ value: '/repo' }))
+      opens = 1
+      // no session.start: nothing has set the root
+      await trigger($, seen)
+      expect(seen.toasts).toEqual([])
+      expect(seen.listed).toEqual(['/repo'])
+      expect(await labels(await mountPane($, surface))).toEqual(['▸ src/', 'Alpha.md', 'README.md', 'zeta.txt'])
+    })
+
     test('the keys at open: Up and Down from the filter move the cursor, the ring goes back to the filter; Enter acts; typing filters', async ($, on) => {
       const seen = fakeWorld(on)
       opens = 1
@@ -672,6 +683,16 @@ for (const surface of ['terminal', 'desktop'] as const) {
       await trigger($, seen)
       const pane = await mountPane($, surface)
       expect(await editButtons(pane)).toBe(3)
+    })
+
+    test('a session whose state starts empty (a real /clear or /resume): VeroScritto is looked for as the pane opens', async ($, on) => {
+      const seen = fakeWorld(on, SCRITTO())
+      on('session.cwd', () => ({ value: '/repo' }))
+      opens = 1
+      // no session.start: nothing has looked for VeroScritto
+      await trigger($, seen)
+      expect(await editButtons(await mountPane($, surface))).toBe(3)
+      expect(await run($)).toContain('the edit button beside a file opens it in VeroScritto')
     })
 
     test('VeroScritto arriving or leaving mid-session: [ edit ] follows at the next turn', async ($, on) => {

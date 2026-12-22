@@ -182,6 +182,16 @@ const pressed = ($: EngineInterface, work: () => Promise<unknown>) => () => {
 
 // --- the tree ---------------------------------------------------------------------------
 
+// The project folder. `$.state` starts empty after a /clear or /resume, with no
+// session.start to set it: then the engine is asked.
+async function rootOf($: EngineInterface): Promise<string> {
+  const { root } = await read($, tree)
+  if (root !== '') return root
+  const cwd = await $.session.cwd()
+  await update($, tree, cur => ({ ...cur, root: cwd }))
+  return cwd
+}
+
 // One folder as the tree shows it, read from the project.
 async function listFolder($: EngineInterface, root: string, path: string, ignored: ReadonlySet<string>): Promise<Entry[]> {
   const entries = await $.fs.list(path === '' ? root : `${root}/${path}`)
@@ -192,7 +202,7 @@ async function listFolder($: EngineInterface, root: string, path: string, ignore
 async function loadFolder($: EngineInterface, path: string, ignored: ReadonlySet<string>) {
   const t = await read($, tree)
   if (t.folders[path] !== undefined) return
-  const entries = await listFolder($, t.root, path, ignored)
+  const entries = await listFolder($, await rootOf($), path, ignored)
   await update($, tree, cur => ({ ...cur, folders: { ...cur.folders, [path]: entries.slice(0, MAX_ENTRIES) }, isCapped: cur.isCapped || entries.length > MAX_ENTRIES }))
 }
 
@@ -204,10 +214,11 @@ async function loadWhole($: EngineInterface, ignored: ReadonlySet<string>) {
   if (t.isWhole || t.isLoading) return
   await update($, tree, cur => ({ ...cur, isLoading: true }))
   try {
+    const root = await rootOf($)
     const folders = { ...t.folders }
     let isCapped = false
     if (folders[''] === undefined) {
-      const entries = await listFolder($, t.root, '', ignored)
+      const entries = await listFolder($, root, '', ignored)
       isCapped = entries.length > MAX_ENTRIES
       folders[''] = entries.slice(0, MAX_ENTRIES)
     }
@@ -223,7 +234,7 @@ async function loadWhole($: EngineInterface, ignored: ReadonlySet<string>) {
         isCapped = true
         break
       }
-      const listing = await listFolder($, t.root, dir, ignored).catch(() => [] as Entry[])
+      const listing = await listFolder($, root, dir, ignored).catch(() => [] as Entry[])
       // one folder brings no more than the room left
       const entries = listing.slice(0, Math.max(0, MAX_ENTRIES - count))
       if (entries.length < listing.length) isCapped = true
@@ -244,6 +255,8 @@ async function loadWhole($: EngineInterface, ignored: ReadonlySet<string>) {
 // width.
 async function openPane($: EngineInterface, ignored: ReadonlySet<string>) {
   await loadFolder($, '', ignored)
+  // after a /clear or /resume nothing has looked for VeroScritto yet
+  if (!(await read($, view)).scritto && (await checkEditor($))) await update($, view, cur => ({ ...cur, scritto: true }))
   await update($, tree, cur => ({ ...cur, opens: cur.opens + 1, top: 0 }))
   const opened = await $.ui.open({ id: PANE, title: TITLE, focus: true, closeOnEscape: true, rows: PANE_ROWS })
   if (!opened.isPlaced) {
@@ -536,7 +549,7 @@ export const register: Register = (on, config) => {
       return {}
     }
     await openPane($, ignored).catch(() => $.ui.toast(TOAST.error))
-    return { text: statusText(what, ignore, v.scritto) }
+    return { text: statusText(what, ignore, (await read($, view)).scritto) }
   }).catch(() => ({ text: TOAST.error }))
 
   // The band above the prompt: nothing, unless this copy is stopped. Then the reason and

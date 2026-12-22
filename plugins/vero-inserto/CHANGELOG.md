@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.1 - 2026-12-22
+
+### Fixed
+
+- **`@@` works after `/clear` and `/resume`.** It showed "VeroInserto could not do that."
+  until Claude Code was restarted; now the tree opens on your project.
+- **The `[ edit ]` buttons are there right after `/clear` and `/resume`** when VeroScritto
+  is installed, without sending a prompt first.
+
 ## 1.1.0 - 2026-12-02
 
 ### New

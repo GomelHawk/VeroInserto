@@ -183,7 +183,7 @@ key dropped, so the next open starts on the pick's folder), `openInEditor()`,
 no other command of that name; a settings line or another plugin's command of that name
 beside it makes the answer no. It is checked in `session.start` after `next(e)` (VeroScritto registers its command in its own
 `session.start`, on either side of this one), at each main turn's `turn.start` (`agentId` absent; a subagent's turn keeps the value),
-and `reset()` at `session.end` keeps it, since a `/clear` brings no `session.start`.
+and in `openPane()` while it is false, since a `/clear` or `/resume` empties `$.state` and brings no `session.start`.
 Without it no `[ edit ]` is drawn, Right and clicks have nothing to reach, and the
 command's text does not mention editing. A path with a hidden character is refused with `TOAST.hidden`; a
 double quote is safe in `"<path>"`, since VeroScritto's flags never hold one and a quoted
@@ -231,9 +231,9 @@ a `▮` where the `@@` was, cut to the pane's width.
 `session.start`), `folders` by relative path (`''` the root), `expanded`, `filter`,
 `isWhole`, `isCapped`, `isLoading`, `draft`, `lastDir`, `cursorKey`, `top`, `opens`,
 `isEditing`. The drawing keeps only `col`. Kept across turns (the `turn.start` reset
-touches `view` only), reset at `session.start` and at `session.end`, which keeps `root`:
-a `/clear` ends the session and starts no new one, so no `session.start` brings the
-`cwd` back.
+touches `view` only), reset at `session.start` and at `session.end`. `$.state` belongs to
+one session: after a `/clear` or `/resume` it is empty, and no `session.start` brings the
+`cwd` back, so `rootOf()` asks `$.session.cwd()` when `root` is empty.
 Nothing is in `$.store`.
 
 **Options** (`userConfig`): `trigger` (string, default `@@`, `triggerOf()`) and `ignore`
@@ -305,10 +305,11 @@ copy consults it, so no installed copy can opt out.
   again on). A promise nobody awaits ends in a `.catch` too: a press goes through
   `pressed()`, and a toast built from a read that may have fallen back is never empty.
 - **`/clear` fires `session.end` (`reason: 'clear'`) and no `session.start`.** The
-  conversation goes on under a new session id with the same process, state and panes.
-  `session.end` resets only what belongs to the conversation; what a later hook needs
-  from `session.start` is kept there or worked out again when first needed; a pane left
-  open keeps its content. Anything that must outlast the session goes in `$.store`.
+  conversation goes on under a new session id with the same process and panes, but
+  `$.state` starts empty, as after a `/resume`. What a later hook needs from
+  `session.start` is worked out again when first needed (`rootOf()`, `openPane()`). The
+  test kit keeps the state across `$.session.end`: a test of a real `/clear` leaves out
+  `session.start` instead. Anything that must outlast the session goes in `$.store`.
 - **A test answers every event the plugin's hooks call `next` on** - `ui.render`,
   `turn.start`, `session.end` - or the kit fails with "no implementation".
 - **`$.fs` has no delete.** Anything written to disk stays. VeroInserto writes nothing.
